@@ -122,6 +122,11 @@ button {
   box-shadow: 0 4px 18px #153c4010;
   margin-bottom: 20px;
 }
+/* Shared heading color on light surfaces (all display modes). */
+.app h1,
+.app h2 {
+  color: var(--heading-color, #0f686b);
+}
 .card h2,
 .auth-card h2 {
   font-size: 22px;
@@ -133,7 +138,7 @@ button {
   padding: 32px;
 }
 .auth-card h1 {
-  color: #0e6b70;
+  color: var(--heading-color, #0f686b);
   margin-bottom: 4px;
 }
 .auth-card form {
@@ -346,7 +351,7 @@ button:focus-visible {
   font-size: 34px;
 }
 .booking-number {
-  color: #0e6b70;
+  color: var(--heading-color, #0f686b);
   font-size: 42px;
   margin: 20px;
 }
@@ -420,6 +425,16 @@ button:focus-visible {
   margin: 5px 0 0;
   color: #566668;
   font-size: 12px;
+}
+.class-context {
+  gap: 14px;
+}
+.class-context span {
+  flex-shrink: 0;
+}
+.class-context strong {
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
 .alert {
