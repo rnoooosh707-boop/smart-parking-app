@@ -16,6 +16,11 @@ import {
   runTransaction,
 } from 'firebase/firestore';
 import { auth, db } from './firebase';
+import {
+  buildRecommendation,
+  formatClassStart,
+  formatTimeUntil,
+} from './recommendation';
 import './App.css';
 
 const spots = [
@@ -56,6 +61,9 @@ function App() {
   const [contrast, setContrast] = useState(false);
   const [simpleMode, setSimpleMode] = useState(false);
   const [errorCount, setErrorCount] = useState(0);
+
+  // Current time, used to determine the next upcoming class
+  const [now, setNow] = useState(() => new Date());
 
   // Authentication
   useEffect(() => {
@@ -241,6 +249,15 @@ function App() {
       }
     );
   }, [user]);
+
+  // Keep the schedule-based recommendation current while it is on screen
+  useEffect(() => {
+    if (page !== 'suggestion') return;
+
+    const timer = setInterval(() => setNow(new Date()), 30000);
+
+    return () => clearInterval(timer);
+  }, [page]);
 
   // Detect hesitation on a page
   useEffect(() => {
@@ -533,6 +550,14 @@ function App() {
     (r) => r.status === 'Reserved' || r.status === 'Arrived'
   );
 
+  // Schedule-based recommendation (updates with classes, availability and time)
+  const recommendation = buildRecommendation({
+    spots,
+    occupied,
+    classes,
+    now,
+  });
+
   // Navigation and interaction logging
   function go(next) {
     setError('');
@@ -540,6 +565,10 @@ function App() {
 
     if (next !== page) {
       logEvent('Page navigation', `From ${page} to ${next}`);
+    }
+
+    if (next === 'suggestion') {
+      setNow(new Date());
     }
 
     setPage(next);
@@ -1143,26 +1172,71 @@ function App() {
             <h2>Recommended Parking</h2>
 
             <p className="muted">
-              Based on the spaces currently available in this prototype.
+              {recommendation.mode === 'schedule'
+                ? 'Based on your class schedule and live parking availability.'
+                : 'Based on the spaces currently available in this prototype.'}
             </p>
 
-            <div className="suggestion-box">
+            {recommendation.nextClass && (
+              <>
+                <div className="detail-box class-context">
+                  <span>Next Class</span>
+                  <strong>{recommendation.nextClass.subject}</strong>
+                </div>
+
+                <div className="detail-box class-context">
+                  <span>Starts</span>
+                  <strong>
+                    {formatClassStart(recommendation.nextClass.start)} ·{' '}
+                    {formatTimeUntil(recommendation.nextClass.start, now)}
+                  </strong>
+                </div>
+              </>
+            )}
+
+            <div className="suggestion-box" aria-live="polite">
               <span>✧</span>
               <div>
-                <strong>
-                  {spots.find((s) => !occupied.includes(s)) || 'No spaces'}
-                </strong>
-                <p>Suggested available space</p>
+                <strong>{recommendation.spot || 'No spaces'}</strong>
+                <p>
+                  {recommendation.spot
+                    ? recommendation.reason
+                    : 'All spaces are currently reserved. This updates automatically when a space becomes available.'}
+                </p>
               </div>
             </div>
 
+            {recommendation.fallbackMessage && (
+              <div className="notice" role="status">
+                {recommendation.fallbackMessage}
+              </div>
+            )}
+
+            {recommendation.spot && recommendation.timingTip && (
+              <p className="hint">{recommendation.timingTip}</p>
+            )}
+
+            {activeReservation && (
+              <p className="hint">
+                You already have an active reservation at{' '}
+                {activeReservation.spot}.
+              </p>
+            )}
+
             <button
               className="primary full"
-              disabled={!spots.some((s) => !occupied.includes(s))}
+              disabled={!recommendation.spot}
               onClick={() => {
-                const suggested = spots.find((s) => !occupied.includes(s));
+                const suggested = recommendation.spot;
 
                 if (suggested) {
+                  if (recommendation.mode === 'schedule') {
+                    logEvent(
+                      'Schedule-based recommendation used',
+                      `${suggested} for ${recommendation.nextClass.subject}`
+                    );
+                  }
+
                   setSelectedSpot(suggested);
                   go('details');
                 }
@@ -1170,6 +1244,12 @@ function App() {
             >
               Reserve Suggested Space
             </button>
+
+            {recommendation.mode === 'fallback' && classes.length === 0 && (
+              <button className="outline full" onClick={() => go('addClass')}>
+                Add My Class Schedule
+              </button>
+            )}
           </section>
         )}
       </div>
