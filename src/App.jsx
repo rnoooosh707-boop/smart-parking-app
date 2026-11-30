@@ -242,7 +242,7 @@ function App() {
     );
   }, [user]);
 
-  // Detect hesitation on a page
+  // Detect hesitation and activate adaptive accessibility
   useEffect(() => {
     if (!user) return;
     if (page === 'home' || page === 'login' || page === 'register') return;
@@ -254,10 +254,20 @@ function App() {
         'Hesitation detected',
         `User stayed more than 15 seconds on ${currentPage}`
       );
+
+      if (!simpleMode) {
+        setSimpleMode(true);
+        setContrast(true);
+
+        logEvent(
+          'Adaptive accessibility activated',
+          'Simplified interface and high contrast activated after hesitation'
+        );
+      }
     }, 15000);
 
     return () => clearTimeout(timer);
-  }, [page, user]);
+  }, [page, user, simpleMode]);
 
   // Login and registration
   async function handleAuth(e) {
@@ -384,14 +394,13 @@ function App() {
         const reservationRef = doc(db, 'reservations', item.id);
         const spaceRef = doc(db, 'parkingSpaces', item.spot);
 
-        const reservationSnapshot = await transaction.get(reservationRef);
-        const spaceSnapshot = await transaction.get(spaceRef);
+        const reservationSnap = await transaction.get(reservationRef);
 
-        if (!reservationSnapshot.exists()) {
+        if (!reservationSnap.exists()) {
           throw new Error('Reservation not found.');
         }
 
-        if (reservationSnapshot.data().status !== 'Reserved') {
+        if (reservationSnap.data().status !== 'Reserved') {
           throw new Error('This reservation is no longer active.');
         }
 
@@ -400,69 +409,52 @@ function App() {
           arrivedAt: serverTimestamp(),
         });
 
-        if (
-          spaceSnapshot.exists() &&
-          spaceSnapshot.data().reservationId === item.id
-        ) {
-          transaction.update(spaceRef, {
-            status: 'Arrived',
-            updatedAt: serverTimestamp(),
-          });
-        }
+        transaction.delete(spaceRef);
       });
 
-      await logEvent('Arrival confirmed', item.spot);
-
-      setMessage('Arrival confirmed. Your virtual lock is now unlocked.');
+      await logEvent('Arrival confirmed', `Parking space ${item.spot}`);
       setPage('unlocked');
     } catch (err) {
       handleError(err.message);
     }
   }
 
-  // Cancel reservation and release parking space
+  // Cancel reservation
   async function cancelReservation(item) {
     try {
       await runTransaction(db, async (transaction) => {
         const reservationRef = doc(db, 'reservations', item.id);
         const spaceRef = doc(db, 'parkingSpaces', item.spot);
 
-        const reservationSnapshot = await transaction.get(reservationRef);
-        const spaceSnapshot = await transaction.get(spaceRef);
+        const reservationSnap = await transaction.get(reservationRef);
+        const spaceSnap = await transaction.get(spaceRef);
 
-        if (!reservationSnapshot.exists()) {
-          throw new Error('Reservation not found.');
-        }
-
-        if (reservationSnapshot.data().status !== 'Reserved') {
-          throw new Error('This reservation cannot be cancelled now.');
-        }
+        if (!reservationSnap.exists()) return;
 
         transaction.update(reservationRef, {
           status: 'Cancelled',
+          cancelledAt: serverTimestamp(),
         });
 
         if (
-          spaceSnapshot.exists() &&
-          spaceSnapshot.data().reservationId === item.id
+          spaceSnap.exists() &&
+          spaceSnap.data().reservationId === item.id
         ) {
           transaction.delete(spaceRef);
         }
       });
 
-      await logEvent('Reservation cancelled', item.spot);
-
+      await logEvent('Reservation cancelled', `Parking space ${item.spot}`);
       setMessage('Your reservation has been cancelled.');
-      setPage('reservations');
     } catch (err) {
       handleError(err.message);
     }
   }
 
-  // Add class to schedule
+  // Add a class to the schedule
   async function addClass() {
     if (!subject.trim() || !classTime) {
-      handleError('Please enter the class name and time.');
+      handleError('Please complete all class details.');
       return;
     }
 
@@ -478,136 +470,120 @@ function App() {
 
       setSubject('');
       setClassTime('');
-      setPage('schedule');
       setMessage('Class added successfully.');
+      setPage('schedule');
     } catch (err) {
       handleError('Could not save your class. Please try again.');
     }
   }
 
-  // VIP demo activation
+  // Activate VIP demo subscription
   async function activateVIP() {
     try {
       await addDoc(collection(db, 'vipSubscriptions'), {
         userId: user.uid,
-        email: user.email,
-        price: 300,
-        status: 'Demo Active',
+        status: 'Active',
         createdAt: serverTimestamp(),
       });
 
-      await logEvent('VIP demo activated', '300 SAR subscription simulation');
-
-      setMessage('VIP demo subscription activated successfully.');
+      await logEvent('VIP subscription activated', 'Demo subscription');
+      setMessage('Your VIP demo subscription is active.');
       setPage('vipSuccess');
     } catch (err) {
-      handleError('Could not activate the VIP demo.');
+      handleError('Could not activate VIP. Please try again.');
     }
   }
 
-  // Logout
-  async function logout() {
+  // Sign out
+  async function handleLogout() {
     try {
-      await logEvent('User logged out', 'Logout successful');
       await signOut(auth);
-
-      setPage('login');
-      setReservations([]);
-      setAllParkingSpaces([]);
-      setClasses([]);
-      setError('');
+      setPage('home');
       setMessage('');
+      setError('');
     } catch (err) {
-      setError('Could not log out. Please try again.');
+      handleError('Could not sign out. Please try again.');
     }
   }
 
-  // Shared parking availability
-  const occupied = allParkingSpaces
-    .filter(
-      (space) => space.status === 'Reserved' || space.status === 'Arrived'
-    )
-    .map((space) => space.spot);
-
-  const activeReservation = reservations.find(
-    (r) => r.status === 'Reserved' || r.status === 'Arrived'
-  );
-
-  // Navigation and interaction logging
-  function go(next) {
+  // Navigate between application pages
+  function go(nextPage) {
     setError('');
     setMessage('');
-
-    if (next !== page) {
-      logEvent('Page navigation', `From ${page} to ${next}`);
-    }
-
-    setPage(next);
+    setPage(nextPage);
+    logEvent('Page navigation', `Opened ${nextPage}`);
   }
 
+  const occupied = allParkingSpaces.map((space) => space.spot);
+  const availableSpots = spots.filter((spot) => !occupied.includes(spot));
+
+  const activeReservation = reservations.find(
+    (item) => item.status === 'Reserved'
+  );
+
   if (loading) {
-    return <div className="loading">Loading Smart Parking...</div>;
+    return (
+      <main className="app">
+        <div className="loading">Loading...</div>
+      </main>
+    );
   }
 
   // Authentication screens
   if (!user) {
     return (
-      <main className={contrast ? 'app high-contrast' : 'app'}>
+      <main className={`${contrast ? 'app high-contrast' : 'app'} ${simpleMode ? 'simple-mode' : ''}`}>
         <div className="auth-card">
           <div className="brand-mark">P</div>
           <h1>Smart Parking</h1>
-          <p className="muted">Umm Al-Qura University</p>
+          <p className="muted">
+            Find and reserve your university parking space.
+          </p>
 
-          <h2>{page === 'register' ? 'Create Account' : 'Welcome Back'}</h2>
+          {error && (
+            <div className="alert error" role="alert" aria-live="assertive">
+              {error}
+            </div>
+          )}
 
-          {simpleMode && (
-            <div className="adaptive-banner" role="status">
-              Simplified mode is active to make tasks easier.
-              <button
-                type="button"
-                onClick={() => {
-                  setSimpleMode(false);
-                  setContrast(false);
-                  setErrorCount(0);
-                  setError('');
-                }}
-              >
-                Turn off
-              </button>
+          {message && (
+            <div className="alert success" role="status" aria-live="polite">
+              {message}
             </div>
           )}
 
           <form onSubmit={handleAuth}>
             {page === 'register' && (
               <>
-                <label htmlFor="fullName">Full Name</label>
+                <label htmlFor="name">Full Name</label>
                 <input
-                  id="fullName"
+                  id="name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
+                  autoComplete="name"
                   required
                 />
 
-                <label htmlFor="universityRole">University Role</label>
+                <label htmlFor="role">Account Type</label>
                 <select
-                  id="universityRole"
+                  id="role"
                   value={role}
                   onChange={(e) => setRole(e.target.value)}
                 >
-                  <option>Student</option>
-                  <option>Faculty Member</option>
+                  <option value="Student">Student</option>
+                  <option value="Faculty Member">Faculty Member</option>
                 </select>
               </>
             )}
 
-            <label htmlFor="email">Email Address</label>
+            <label htmlFor="email">University Email</label>
             <input
               id="email"
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              required
               autoComplete="email"
+              required
             />
 
             <label htmlFor="password">Password</label>
@@ -616,11 +592,10 @@ function App() {
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              required
-              minLength="6"
               autoComplete={
                 page === 'register' ? 'new-password' : 'current-password'
               }
+              required
             />
 
             <button className="primary full" type="submit">
@@ -628,60 +603,37 @@ function App() {
             </button>
           </form>
 
-          {error && (
-            <p className="error" role="alert" aria-live="assertive">
-              {error}
-            </p>
-          )}
-
-          {message && (
-            <p className="success-text" role="status">
-              {message}
-            </p>
-          )}
-
-          <p className="switch">
-            {page === 'register' ? 'Already have an account?' : 'New user?'}
-
-            <button
-              className="text-button"
-              type="button"
-              onClick={() => go(page === 'register' ? 'login' : 'register')}
-            >
-              {page === 'register' ? 'Login' : 'Register'}
-            </button>
-          </p>
+          <button
+            className="text-button"
+            onClick={() => {
+              setError('');
+              setMessage('');
+              setPage(page === 'register' ? 'login' : 'register');
+            }}
+          >
+            {page === 'register'
+              ? 'Already have an account? Login'
+              : 'Create a new account'}
+          </button>
         </div>
       </main>
     );
   }
 
   return (
-    <main className={contrast ? 'app high-contrast' : 'app'}>
+    <main className={`${contrast ? 'app high-contrast' : 'app'} ${simpleMode ? 'simple-mode' : ''}`}>
       <header className="topbar">
         <div className="brand">
           <div className="brand-mark small">P</div>
-          <div>
-            <strong>Smart Parking</strong>
-            <small>Umm Al-Qura University</small>
-          </div>
+          <span>Smart Parking</span>
         </div>
 
-        <button className="outline small-btn" onClick={logout}>
+        <button className="text-button" onClick={handleLogout}>
           Logout
         </button>
       </header>
 
-      <div className="page-wrap">
-        <section className="welcome">
-          <div>
-            <p className="eyebrow">CAMPUS PARKING</p>
-            <h1>Hello, {user.email?.split('@')[0]}</h1>
-            <p className="muted">Find and reserve your parking space easily.</p>
-          </div>
-          <div className="welcome-icon">P</div>
-        </section>
-
+      <div className="content">
         {error && (
           <div className="alert error" role="alert" aria-live="assertive">
             {error}
@@ -695,174 +647,126 @@ function App() {
         )}
 
         {simpleMode && (
-          <div className="adaptive-banner" role="status">
-            Simplified mode is active to make tasks easier.
-            <button
-              onClick={() => {
-                setSimpleMode(false);
-                setContrast(false);
-                setErrorCount(0);
-                setError('');
-              }}
-            >
-              Turn off
-            </button>
+          <div className="notice" role="status" aria-live="polite">
+            Simplified Mode is active. Important actions are easier to see.
           </div>
         )}
 
         {page === 'home' && (
-          <>
-            <section className="stats">
+          <section className="card dashboard">
+            <p className="eyebrow">WELCOME</p>
+            <h1>Smart Parking</h1>
+            <p className="muted">
+              Find an available parking space and reserve it before arriving.
+            </p>
+
+            <div className="stats">
               <div className="stat">
-                <strong>{spots.length - occupied.length}</strong>
+                <strong>{availableSpots.length}</strong>
                 <span>Available Spaces</span>
               </div>
-
               <div className="stat">
-                <strong>
-                  {reservations.filter((r) => r.status === 'Reserved').length}
-                </strong>
+                <strong>{reservations.filter((r) => r.status === 'Reserved').length}</strong>
                 <span>My Active Bookings</span>
               </div>
-            </section>
+            </div>
 
-            <section className="card">
-              <p className="eyebrow">QUICK ACTION</p>
-              <h2>Find your parking space</h2>
-              <p className="muted">
-                Check available spaces and reserve before arriving.
-              </p>
-              <button className="primary full" onClick={() => go('available')}>
-                View Available Parking
+            <div className="action-grid">
+              <button className="action-card" onClick={() => go('parking')}>
+                <span className="action-icon">▦</span>
+                <strong>Find Parking</strong>
+                <small>View available spaces</small>
               </button>
-            </section>
 
-            <div className="grid-actions">
-              <button
-                className="action-card"
-                onClick={() => go('reservations')}
-              >
-                <span>▣</span>
+              <button className="action-card" onClick={() => go('reservations')}>
+                <span className="action-icon">▣</span>
                 <strong>My Reservations</strong>
-                <small>View and manage bookings</small>
+                <small>Manage your bookings</small>
               </button>
 
               <button className="action-card" onClick={() => go('schedule')}>
-                <span>▦</span>
-                <strong>My Schedule</strong>
-                <small>Plan your campus day</small>
-              </button>
-
-              <button className="action-card" onClick={() => go('vip')}>
-                <span>✦</span>
-                <strong>VIP Parking</strong>
-                <small>Explore VIP access</small>
+                <span className="action-icon">▤</span>
+                <strong>Class Schedule</strong>
+                <small>Plan your day</small>
               </button>
 
               <button className="action-card" onClick={() => go('suggestion')}>
-                <span>✧</span>
+                <span className="action-icon">✧</span>
                 <strong>Smart Suggestion</strong>
                 <small>Get a parking suggestion</small>
               </button>
+
+              <button className="action-card" onClick={() => go('vip')}>
+                <span className="action-icon">★</span>
+                <strong>VIP Parking</strong>
+                <small>Explore VIP access</small>
+              </button>
             </div>
-          </>
+          </section>
         )}
 
-        {page === 'available' && (
+        {page === 'parking' && (
           <section className="card">
             <button className="back" onClick={() => go('home')}>
               ← Back
             </button>
 
             <p className="eyebrow">PARKING AVAILABILITY</p>
-            <h2>Available Parking Spaces</h2>
-            <p className="muted">Choose an available space to continue.</p>
+            <h2>Available Spaces</h2>
+            <p className="muted">
+              Select an available space to continue with your reservation.
+            </p>
 
-            <div className="spot-grid">
+            <div className="spots-grid">
               {spots.map((spot) => {
-                const unavailable = occupied.includes(spot);
+                const isOccupied = occupied.includes(spot);
 
                 return (
                   <button
                     key={spot}
-                    disabled={unavailable}
-                    className={`spot ${unavailable ? 'occupied' : ''}`}
+                    className={`spot ${
+                      isOccupied ? 'occupied' : 'available'
+                    } ${selectedSpot === spot ? 'selected' : ''}`}
+                    disabled={isOccupied}
                     onClick={() => {
                       setSelectedSpot(spot);
                       go('details');
                     }}
+                    aria-label={`${spot}, ${
+                      isOccupied ? 'Reserved' : 'Available'
+                    }`}
                   >
-                    <span>{unavailable ? '●' : 'P'}</span>
-                    {spot}
-                    <small>{unavailable ? 'Occupied' : 'Available'}</small>
+                    <strong>{spot}</strong>
+                    <small>{isOccupied ? 'Reserved' : 'Available'}</small>
                   </button>
                 );
               })}
-            </div>
-
-            <div className="legend">
-              <span>● Available</span>
-              <span>● Occupied</span>
             </div>
           </section>
         )}
 
         {page === 'details' && (
           <section className="card form-card">
-            <button className="back" onClick={() => go('available')}>
+            <button className="back" onClick={() => go('parking')}>
               ← Back
             </button>
 
             <p className="eyebrow">RESERVATION DETAILS</p>
-            <h2>Confirm your parking details</h2>
+            <h2>Confirm Your Space</h2>
 
             <div className="detail-box">
-              <span>Selected Space</span>
+              <span>Selected Parking Space</span>
               <strong>{selectedSpot}</strong>
             </div>
 
-            <label htmlFor="plate">Vehicle License Plate</label>
+            <label htmlFor="plate">Vehicle Plate Number</label>
             <input
               id="plate"
               value={plate}
               onChange={(e) => setPlate(e.target.value)}
-              placeholder="e.g. ABC 1234"
+              placeholder="Enter vehicle plate"
+              required
             />
-
-            <p className="hint">
-              Enter the plate number linked to your reservation.
-            </p>
-
-            <button className="primary full" onClick={() => go('review')}>
-              Continue
-            </button>
-          </section>
-        )}
-
-        {page === 'review' && (
-          <section className="card">
-            <button className="back" onClick={() => go('details')}>
-              ← Back
-            </button>
-
-            <p className="eyebrow">REVIEW & CONFIRM</p>
-            <h2>Review your reservation</h2>
-
-            <div className="detail-box">
-              <span>Parking Space</span>
-              <strong>{selectedSpot}</strong>
-            </div>
-
-            <div className="detail-box">
-              <span>License Plate</span>
-              <strong>{plate.toUpperCase()}</strong>
-            </div>
-
-            <div className="notice">
-              Please arrive and check in within 30 minutes, or your reservation
-              will be automatically cancelled when the app next checks its
-              status.
-            </div>
 
             <button className="primary full" onClick={createReservation}>
               Confirm Reservation
@@ -874,10 +778,17 @@ function App() {
           <section className="card center-card">
             <div className="success-icon">✓</div>
             <p className="eyebrow">BOOKING CONFIRMED</p>
-            <h2>Your space is reserved!</h2>
-            <h1 className="booking-number">{selectedSpot}</h1>
-            <p className="muted">
-              Your reservation has been saved to your account.
+            <h2>Reservation Successful</h2>
+            <p>Your parking space has been reserved.</p>
+
+            <div className="detail-box">
+              <span>Parking Space</span>
+              <strong>{selectedSpot}</strong>
+            </div>
+
+            <p className="hint">
+              Please arrive within 30 minutes. Your reservation may be
+              automatically cancelled if you do not confirm your arrival.
             </p>
 
             <button className="primary full" onClick={() => go('reservations')}>
