@@ -242,10 +242,11 @@ function App() {
     );
   }, [user]);
 
-  // Detect hesitation on a page
+    // Detect hesitation and activate adaptive accessibility
   useEffect(() => {
     if (!user) return;
     if (page === 'home' || page === 'login' || page === 'register') return;
+    if (simpleMode) return;
 
     const currentPage = page;
 
@@ -254,11 +255,18 @@ function App() {
         'Hesitation detected',
         `User stayed more than 15 seconds on ${currentPage}`
       );
+
+      setSimpleMode(true);
+      setContrast(true);
+
+      logEvent(
+        'Adaptive accessibility activated',
+        'Simplified mode and high contrast activated after hesitation'
+      );
     }, 15000);
 
     return () => clearTimeout(timer);
-  }, [page, user]);
-
+  }, [page, user, simpleMode]);
   // Login and registration
   async function handleAuth(e) {
     e.preventDefault();
@@ -552,7 +560,7 @@ function App() {
   // Authentication screens
   if (!user) {
     return (
-      <main className={contrast ? 'app high-contrast' : 'app'}>
+   <main className={`app ${contrast ? 'high-contrast' : ''} ${simpleMode ? 'simple-mode' : ''}`}>
         <div className="auth-card">
           <div className="brand-mark">P</div>
           <h1>Smart Parking</h1>
@@ -657,7 +665,7 @@ function App() {
   }
 
   return (
-    <main className={contrast ? 'app high-contrast' : 'app'}>
+    <main className={`app ${contrast ? 'high-contrast' : ''} ${simpleMode ? 'simple-mode' : ''}`}>
       <header className="topbar">
         <div className="brand">
           <div className="brand-mark small">P</div>
